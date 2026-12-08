@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using XantaComfyLauncher.Models;
 using XantaComfyLauncher.Services;
@@ -9,6 +10,11 @@ namespace XantaComfyLauncher;
 
 public sealed class MainForm : Form
 {
+    private const int EmExLimitText = 0x0435;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
     private AppPaths? _paths;
     private readonly LauncherConfigService _configService;
     private GitService? _git;
@@ -693,6 +699,8 @@ public sealed class MainForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             HideSelection = false
         };
+        _logText.HandleCreated += (_, _) =>
+            SendMessage(_logText.Handle, EmExLimitText, IntPtr.Zero, new IntPtr(0x7FFFFFFF));
         layout.Controls.Add(toolbar, 0, 0);
         layout.Controls.Add(_logText, 0, 1);
         group.Controls.Add(layout);
@@ -2072,22 +2080,21 @@ public sealed class MainForm : Form
         if (sb == null || IsDisposed) return;
         var incoming = sb.ToString();
 
-        // Trim before append. Appending after the RichTextBox limit is reached
-        // makes Windows emit the default beep once per new line. Keep the
-        // control below the display cap and give RichEdit a high hard limit.
-        const int maxDisplayChars = 220_000;
-        const int trimToChars = 160_000;
+        // RichEdit can still enforce a hidden 64K-ish limit even when
+        // MaxLength is set. Keep the visible window comfortably below that
+        // limit; the full runtime log remains on disk.
+        const int maxDisplayChars = 45_000;
+        const int trimToChars = 30_000;
         if (_logText.TextLength + incoming.Length > maxDisplayChars)
         {
-            var removeCount = _logText.TextLength + incoming.Length - trimToChars;
-            if (removeCount > 0)
-            {
-                _logText.Select(0, Math.Min(removeCount, _logText.TextLength));
-                _logText.SelectedText = "";
-            }
+            var combined = _logText.Text + incoming;
+            var keepFrom = Math.Max(0, combined.Length - trimToChars);
+            _logText.Text = keepFrom > 0 ? combined[keepFrom..] : combined;
         }
-
-        _logText.AppendText(incoming);
+        else
+        {
+            _logText.AppendText(incoming);
+        }
         _logText.SelectionStart = _logText.TextLength;
         _logText.ScrollToCaret();
     }

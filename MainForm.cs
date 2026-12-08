@@ -87,6 +87,7 @@ public sealed class MainForm : Form
     private Button _logExpandButton = null!;
     private bool _logExpanded;
     private bool _gpuPolling;
+    private int _instanceLoadVersion;
     private bool _trayQueuePolling;
     private bool _queueStateKnown;
     private int _queueRunningCount;
@@ -854,7 +855,7 @@ public sealed class MainForm : Form
             "应用实例路径失败");
     }
 
-    private async Task BindToInstanceAsync(AppPaths paths, bool saveConfig)
+    private Task BindToInstanceAsync(AppPaths paths, bool saveConfig)
     {
         if (_process?.IsRunning == true)
         {
@@ -887,12 +888,69 @@ public sealed class MainForm : Form
         PostLog("[launcher] 启动器日志：" + LauncherLog.LogFile);
         PostLog("[launcher] ComfyUI 日志目录：" + paths.LogsDir);
         UpdateNodeLoadModeLabel();
-        SetStatus("正在读取实例信息...");
-        await RefreshEnvironmentAsync();
-        await RefreshVersionsCoreAsync();
-        SetStatus("实例已绑定：" + paths.InstanceRoot);
+        var loadVersion = ++_instanceLoadVersion;
+        SetStatus("实例已绑定，正在后台读取环境与版本信息...");
         UpdateActionButtons();
+
+        // Never wait for environment probes or remote Git tags here. The user
+        // must be able to start ComfyUI as soon as the instance is bound.
+        _ = LoadInstanceInfoAsync(paths, loadVersion);
+        return Task.CompletedTask;
     }
+
+    private async Task LoadInstanceInfoAsync(AppPaths paths, int loadVersion)
+    {
+        try
+        {
+            await RefreshEnvironmentAsync(loadVersion, paths.InstanceRoot);
+            if (!IsCurrentInstance(loadVersion, paths.InstanceRoot)) return;
+
+            const int maxAttempts = 2;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                if (!IsCurrentInstance(loadVersion, paths.InstanceRoot)) return;
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                    await RefreshVersionsCoreAsync(timeout.Token, loadVersion, paths.InstanceRoot);
+                    OnUi(() => SetStatus("实例已绑定：" + paths.InstanceRoot));
+                    return;
+                }
+                catch (OperationCanceledException) when (!_lifetimeCts.IsCancellationRequested)
+                {
+                    PostLog("[version] 读取 ComfyUI 远程 tags 超时（20 秒）。");
+                }
+                catch (Exception ex)
+                {
+                    PostLog("[error] 读取 ComfyUI 版本信息失败：" + ex.Message);
+                }
+
+                if (!IsCurrentInstance(loadVersion, paths.InstanceRoot)) return;
+                if (attempt < maxAttempts)
+                {
+                    OnUi(() => SetStatus("版本读取失败，后台自动重试..."));
+                    await Task.Delay(1500);
+                }
+            }
+
+            OnUi(() => SetStatus("实例已绑定；版本读取失败，可稍后点击“刷新版本”重试"));
+        }
+        catch (OperationCanceledException)
+        {
+            // Form is closing or a newer instance load superseded this one.
+        }
+        catch (Exception ex)
+        {
+            PostLog("[error] 读取实例信息失败：" + ex.Message);
+            OnUi(() => SetStatus("实例已绑定；环境/版本信息读取失败，可稍后重试"));
+        }
+    }
+
+    private bool IsCurrentInstance(int loadVersion, string instanceRoot) =>
+        loadVersion == 0 ||
+        (loadVersion == _instanceLoadVersion &&
+         string.Equals(_paths?.InstanceRoot, instanceRoot, StringComparison.OrdinalIgnoreCase));
 
     private void AttachProcessEvents(ComfyProcessService process)
     {
@@ -1336,12 +1394,13 @@ public sealed class MainForm : Form
         }, "回滚失败");
     }
 
-    private async Task RefreshEnvironmentAsync()
+    private async Task RefreshEnvironmentAsync(int loadVersion = 0, string? instanceRoot = null)
     {
         if (_probe == null) return;
         try
         {
             var info = await _probe.ProbeAsync(_lifetimeCts.Token);
+            if (loadVersion != 0 && !IsCurrentInstance(loadVersion, instanceRoot ?? "")) return;
             OnUi(() =>
             {
                 _comfyLabel.Text = info.ComfyVersion;
@@ -1366,21 +1425,31 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task RefreshVersionsCoreAsync()
+    private async Task RefreshVersionsCoreAsync(
+        CancellationToken ct = default,
+        int loadVersion = 0,
+        string? instanceRoot = null)
     {
         if (_versionService == null || _switcher == null) return;
+        if (loadVersion != 0 && !IsCurrentInstance(loadVersion, instanceRoot ?? "")) return;
         var selectedTag = (_versionCombo.SelectedItem as ComfyVersionInfo)?.Tag;
         var progress = new Progress<string>(msg =>
         {
             PostLog("[version] " + msg);
             SetStatus(msg);
         });
+        var token = ct == default ? _lifetimeCts.Token : ct;
         var catalog = await _versionService.GetVersionsAsync(
-            _prereleaseCheck.Checked, progress, _lifetimeCts.Token);
+            _prereleaseCheck.Checked, progress, token);
+        if (loadVersion != 0 && !IsCurrentInstance(loadVersion, instanceRoot ?? "")) return;
         _versions = catalog.Versions;
-        OnUi(() => PopulateVersionCombo(selectedTag));
-        _versionStatusLabel.Text = $"已从远程 Git tags 加载 {catalog.Versions.Count} 个版本";
-        var state = await _switcher.GetLastStateAsync(_lifetimeCts.Token);
+        OnUi(() =>
+        {
+            PopulateVersionCombo(selectedTag);
+            _versionStatusLabel.Text = $"已从远程 Git tags 加载 {catalog.Versions.Count} 个版本";
+        });
+        var state = await _switcher.GetLastStateAsync(token);
+        if (loadVersion != 0 && !IsCurrentInstance(loadVersion, instanceRoot ?? "")) return;
         _hasRollbackState = state != null;
         OnUi(() => _rollbackButton.Enabled = state != null && !_busy && _process?.IsRunning != true);
     }
@@ -1546,7 +1615,8 @@ public sealed class MainForm : Form
             AutoStartWithWindows = WindowsStartupService.IsEnabled(),
             AutoRestartOnCrash = _tray.AutoRestartOnCrash,
             WarnLowVramBeforeStart = _config.WarnLowVramBeforeStart,
-            VramWarningThresholdMb = _config.VramWarningThresholdMb
+            VramWarningThresholdMb = _config.VramWarningThresholdMb,
+            UseDarkTheme = _config.UseDarkTheme
         };
     }
 

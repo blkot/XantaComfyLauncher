@@ -136,15 +136,13 @@ public sealed class MainForm : Form
         _gpuTimer.Start();
         _trayQueueTimer.Tick += async (_, _) => await RefreshTrayQueueAsync();
         _trayQueueTimer.Start();
-        Resize += OnFormResize;
         Shown += OnShownAsync;
-        FormClosing += OnFormClosingAsync;
+        FormClosing += OnFormClosing;
     }
 
     private void BuildTray()
     {
         _tray = new TrayIconManager(
-            _config.MinimizeToTray,
             WindowsStartupService.IsEnabled(),
             _config.AutoRestartOnCrash);
         _tray.ShowRequested += RestoreFromTray;
@@ -156,12 +154,7 @@ public sealed class MainForm : Form
                 OpenUrl(_paths?.GetLocalUrl((int)_portNumeric.Value) ?? $"http://127.0.0.1:{_portNumeric.Value}");
         };
         _tray.QueueRequested += () => QueueButton_Click(null, EventArgs.Empty);
-        _tray.ExitRequested += () => Close();
-        _tray.MinimizeToTrayChanged += enabled =>
-        {
-            _config.MinimizeToTray = enabled;
-            SaveConfigQuietly();
-        };
+        _tray.ExitRequested += ExitFromTrayAsync;
         _tray.AutoStartWithWindowsChanged += enabled =>
         {
             try
@@ -187,16 +180,6 @@ public sealed class MainForm : Form
             _config.WarnLowVramBeforeStart = enabled;
             SaveConfigQuietly();
         };
-    }
-
-    private void OnFormResize(object? sender, EventArgs e)
-    {
-        if (WindowState == FormWindowState.Minimized && _config.MinimizeToTray)
-        {
-            Hide();
-            ShowInTaskbar = false;
-            _tray.ShowBalloon("XantaComfyLauncher", "已最小化到托盘，双击托盘图标恢复。");
-        }
     }
 
     private void RestoreFromTray()
@@ -725,7 +708,6 @@ public sealed class MainForm : Form
         if (_launcherChannelCombo.SelectedIndex < 0) _launcherChannelCombo.SelectedItem = "stable";
         _launcherAutoCheck.Checked = _config.CheckLauncherUpdatesOnStartup;
         _launcherAutoDownloadCheck.Checked = _config.AutoDownloadLauncherUpdates;
-        _tray.MinimizeToTray = _config.MinimizeToTray;
         _tray.AutoRestartOnCrash = _config.AutoRestartOnCrash;
         _tray.WarnLowVramBeforeStart = _config.WarnLowVramBeforeStart;
         UpdateLanLabel();
@@ -1619,7 +1601,7 @@ public sealed class MainForm : Form
             UpdateFeedUrl = _config.UpdateFeedUrl,
             SkippedLauncherVersion = _config.SkippedLauncherVersion,
             AutoDownloadLauncherUpdates = _launcherAutoDownloadCheck.Checked,
-            MinimizeToTray = _tray.MinimizeToTray,
+            MinimizeToTray = _config.MinimizeToTray,
             AutoStartWithWindows = WindowsStartupService.IsEnabled(),
             AutoRestartOnCrash = _tray.AutoRestartOnCrash,
             WarnLowVramBeforeStart = _config.WarnLowVramBeforeStart,
@@ -2144,10 +2126,40 @@ public sealed class MainForm : Form
         }
     }
 
-    private async void OnFormClosingAsync(object? sender, FormClosingEventArgs e)
+    private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         if (_allowClose) return;
+
+        // Alt+F4 / X hide to the notification area. Only the tray menu's
+        // "退出 XantaComfyLauncher" performs a real shutdown.
+        if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)
+        {
+            _allowClose = true;
+            return;
+        }
+
         e.Cancel = true;
+        HideToTray();
+    }
+
+    private void HideToTray()
+    {
+        Hide();
+        ShowInTaskbar = false;
+        // Tray balloon methods are log-only to avoid Windows notification sounds.
+        _tray.ShowBalloon("XantaComfyLauncher", "窗口已隐藏到系统托盘，双击托盘图标恢复。");
+    }
+
+    private async void ExitFromTrayAsync()
+    {
+        if (!Visible)
+        {
+            ShowInTaskbar = true;
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
         if (_process?.IsRunning == true)
         {
             var answer = MessageBox.Show(this, "ComfyUI 正在运行，是否停止并退出？", "退出",
@@ -2155,6 +2167,7 @@ public sealed class MainForm : Form
             if (answer != DialogResult.Yes) return;
             try { if (_process != null) await _process.StopAsync(); } catch { }
         }
+
         SaveConfigQuietly();
         _allowClose = true;
         Close();

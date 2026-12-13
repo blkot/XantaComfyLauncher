@@ -11,7 +11,6 @@ public sealed class TrayIconManager : IDisposable
     private readonly ToolStripMenuItem _stopItem;
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem _queueItem;
-    private readonly ToolStripMenuItem _minimizeItem;
     private readonly ToolStripMenuItem _autoStartItem;
     private readonly ToolStripMenuItem _autoRestartItem;
     private readonly ToolStripMenuItem _warnLowVramItem;
@@ -22,12 +21,11 @@ public sealed class TrayIconManager : IDisposable
     public event Action? OpenRequested;
     public event Action? QueueRequested;
     public event Action? ExitRequested;
-    public event Action<bool>? MinimizeToTrayChanged;
     public event Action<bool>? AutoStartWithWindowsChanged;
     public event Action<bool>? AutoRestartOnCrashChanged;
     public event Action<bool>? WarnLowVramBeforeStartChanged;
 
-    public TrayIconManager(bool minimizeToTray, bool autoStartWithWindows, bool autoRestartOnCrash)
+    public TrayIconManager(bool autoStartWithWindows, bool autoRestartOnCrash)
     {
         _menu = new ContextMenuStrip();
         _showItem = new ToolStripMenuItem("显示主界面", null, (_, _) => ShowRequested?.Invoke());
@@ -35,11 +33,6 @@ public sealed class TrayIconManager : IDisposable
         _stopItem = new ToolStripMenuItem("停止 ComfyUI", null, (_, _) => StopRequested?.Invoke());
         _openItem = new ToolStripMenuItem("打开 ComfyUI 界面", null, (_, _) => OpenRequested?.Invoke());
         _queueItem = new ToolStripMenuItem("队列管理", null, (_, _) => QueueRequested?.Invoke());
-        _minimizeItem = new ToolStripMenuItem("最小化到托盘")
-        {
-            CheckOnClick = true,
-            Checked = minimizeToTray
-        };
         _autoStartItem = new ToolStripMenuItem("开机自动启动")
         {
             CheckOnClick = true,
@@ -55,7 +48,6 @@ public sealed class TrayIconManager : IDisposable
             CheckOnClick = true,
             Checked = true
         };
-        _minimizeItem.CheckedChanged += (_, _) => MinimizeToTrayChanged?.Invoke(_minimizeItem.Checked);
         _autoStartItem.CheckedChanged += (_, _) => AutoStartWithWindowsChanged?.Invoke(_autoStartItem.Checked);
         _autoRestartItem.CheckedChanged += (_, _) => AutoRestartOnCrashChanged?.Invoke(_autoRestartItem.Checked);
         _warnLowVramItem.CheckedChanged += (_, _) => WarnLowVramBeforeStartChanged?.Invoke(_warnLowVramItem.Checked);
@@ -67,7 +59,6 @@ public sealed class TrayIconManager : IDisposable
         _menu.Items.Add(_openItem);
         _menu.Items.Add(_queueItem);
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(_minimizeItem);
         _menu.Items.Add(_autoStartItem);
         _menu.Items.Add(_autoRestartItem);
         _menu.Items.Add(_warnLowVramItem);
@@ -82,12 +73,6 @@ public sealed class TrayIconManager : IDisposable
             ContextMenuStrip = _menu
         };
         _notifyIcon.DoubleClick += (_, _) => ShowRequested?.Invoke();
-    }
-
-    public bool MinimizeToTray
-    {
-        get => _minimizeItem.Checked;
-        set => _minimizeItem.Checked = value;
     }
 
     public bool AutoRestartOnCrash

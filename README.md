@@ -1,5 +1,7 @@
 # XantaComfyLauncher
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 轻量级 Windows 启动器，用于管理指定的 ComfyUI 实例。
 
 启动器自身与 ComfyUI 实例是两个独立的更新域：
@@ -537,3 +539,7 @@ WinForms 设置页：
 
 - 扩展日志：隐藏启动器实例、启动设置、环境信息和系统状态区域，让日志占满主内容区。
 - 恢复默认布局：恢复固定高度的上部区域和自适应日志区域。
+
+## License
+
+Original work in this repository is available under [MITNC-1.1](LICENSE). Third-party code and assets retain their respective licenses.

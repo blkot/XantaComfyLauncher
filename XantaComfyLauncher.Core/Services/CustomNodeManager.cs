@@ -373,17 +373,18 @@ public sealed class CustomNodeManager
                 if (isNewInstall || !string.Equals(requirementsBeforeHash, requirementsAfterHash, StringComparison.Ordinal))
                 {
                     progress?.Report($"安装 {definition.Name} 依赖...");
-                    var pip = await ProcessRunner.RunAsync(
+                    var pipInstall = await PipInstallService.InstallRequirementsAsync(
                         _paths.PythonExe,
-                        new[] { "-m", "pip", "install", "-r", requirementsPath, "--disable-pip-version-check" },
+                        requirementsPath,
                         _paths.ComfyDir,
                         InstanceEnvironment.Create(_paths),
-                        line => progress?.Report("[pip] " + line),
-                        line => progress?.Report("[pip] " + line),
+                        progress,
                         ct).ConfigureAwait(false);
+                    var pip = pipInstall.Result;
                     if (!pip.Success)
                     {
-                        definition.LastError = "依赖安装失败：" + Tail(pip.StandardError, 3000);
+                        var suffix = pipInstall.UsedOfficialFallback ? "（已尝试官方 PyPI 回退）" : "";
+                        definition.LastError = "依赖安装失败" + suffix + "：" + Tail(pip.StandardError, 3000);
                         throw new InvalidOperationException(definition.LastError);
                     }
                 }

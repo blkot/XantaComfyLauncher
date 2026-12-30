@@ -172,21 +172,22 @@ public sealed class ComfyVersionSwitcher
 
     private async Task InstallRequirementsAsync(IProgress<string>? progress, CancellationToken ct)
     {
-        var result = await ProcessRunner.RunAsync(
+        var install = await PipInstallService.InstallRequirementsAsync(
             _paths.PythonExe,
-            new[] { "-m", "pip", "install", "-r", _paths.RequirementsFile, "--disable-pip-version-check" },
+            _paths.RequirementsFile,
             _paths.ComfyDir,
             InstanceEnvironment.Create(_paths),
-            line => progress?.Report("[pip] " + line),
-            line => progress?.Report("[pip] " + line),
+            progress,
             ct).ConfigureAwait(false);
 
+        var result = install.Result;
         if (!result.Success)
         {
             var detail = string.IsNullOrWhiteSpace(result.StandardError)
                 ? result.StandardOutput
                 : result.StandardError;
-            throw new InvalidOperationException("依赖安装失败：" + Tail(detail, 4000));
+            var suffix = install.UsedOfficialFallback ? "（已尝试官方 PyPI 回退）" : "";
+            throw new InvalidOperationException("依赖安装失败" + suffix + "：" + Tail(detail, 4000));
         }
     }
 

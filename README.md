@@ -543,3 +543,21 @@ WinForms 设置页：
 ## License
 
 Original work in this repository is available under [MITNC-1.1](LICENSE). Third-party code and assets retain their respective licenses.
+
+## pip 镜像回退
+
+ComfyUI 版本切换和自定义节点依赖安装优先使用本机 pip 配置的镜像。如果 pip 报告“镜像中找不到发行包”：
+
+```text
+No matching distribution found
+Could not find a version that satisfies the requirement
+from versions: none
+```
+
+启动器会自动附加官方 PyPI 索引重试：
+
+```text
+--extra-index-url https://pypi.org/simple
+```
+
+这样镜像同步滞后时仍可完成安装，同时不改动用户全局 pip 配置。
